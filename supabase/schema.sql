@@ -173,5 +173,5 @@ create policy "Assigned staff can add report updates"
 
 -- One demo ward to get the schema started. Replace with verified ward records/boundaries.
 insert into public.wards (ward_code, name, city)
-values ('14', 'Green Park', 'Demo City')
+values ('14', 'Koramangala', 'Demo City')
 on conflict (ward_code) do nothing;

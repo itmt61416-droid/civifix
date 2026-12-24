@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabase';
+import { resolveWard } from './ward';
 import type { Category, Issue } from '../types';
 
 type NewReport = {
@@ -15,6 +16,9 @@ type NewReport = {
 
 const PHOTO_BUCKET = 'civifix-reports';
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+const formatWard = (code: string, name: string) =>
+  `${code.startsWith('Ward') ? code : `Ward ${code}`} · ${name}`;
 
 const departmentFor = (category: Category) => ({
   'Road & pothole': 'Road Maintenance',
@@ -35,55 +39,81 @@ const targetDaysFor = (category: Category) => ({
 }[category]);
 
 function makeTicketCode() {
-  return `CV-${Date.now().toString().slice(-7)}-${Math.floor(Math.random()*90+10)}`;
+  return `CV-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`;
 }
 
 export async function createReport(input: NewReport): Promise<Issue> {
   const supabase = getSupabaseClient();
 
-  // Ward 14 is the current demo ward. Replace this lookup with geographic
-  // point-in-polygon routing when verified ward boundary data is available.
-  const { data: ward, error: wardError } = await supabase
+  // Auto-detect ward from GPS coordinates (falls back to Koramangala if outside pilot zone)
+  const detected =
+    input.latitude != null && input.longitude != null
+      ? resolveWard(input.latitude, input.longitude)
+      : null;
+
+  const targetCode =
+    detected && detected.wardCode !== 'OUTSIDE' ? detected.wardCode : 'Ward 151';
+
+  let { data: ward, error: wardError } = await supabase
     .from('wards')
     .select('id, ward_code, name')
-    .eq('ward_code', '14')
-    .single();
-  if (wardError) throw new Error(`Could not find the demo ward: ${wardError.message}`);
+    .eq('ward_code', targetCode)
+    .maybeSingle();
+
+  // Fallback to the first available ward if the code wasn't found
+  if (!ward && !wardError) {
+    const fallback = await supabase
+      .from('wards')
+      .select('id, ward_code, name')
+      .limit(1)
+      .single();
+    ward = fallback.data;
+    wardError = fallback.error;
+  }
+
+  if (wardError || !ward) {
+    throw new Error(`Could not find ward (${targetCode}): ${wardError?.message ?? 'No wards in database'}`);
+  }
 
   const createdAt = new Date();
   const dueAt = new Date(createdAt.getTime() + targetDaysFor(input.category) * 86400000);
   const ticketCode = makeTicketCode();
   let photoPath: string | null = null;
+
   if (input.photo && input.photo.size > 0) {
-    if (!['image/jpeg','image/png','image/webp'].includes(input.photo.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(input.photo.type)) {
       throw new Error('Choose a JPG, PNG, or WebP image.');
     }
     if (input.photo.size > MAX_PHOTO_BYTES) throw new Error('The photo must be 5 MB or smaller.');
     const extension = input.photo.type === 'image/png' ? 'png' : input.photo.type === 'image/webp' ? 'webp' : 'jpg';
     photoPath = `${input.reporterId}/${ticketCode}.${extension}`;
-    const {error: uploadError} = await supabase.storage.from(PHOTO_BUCKET).upload(photoPath, input.photo, {
+    const { error: uploadError } = await supabase.storage.from(PHOTO_BUCKET).upload(photoPath, input.photo, {
       contentType: input.photo.type,
       upsert: false,
     });
     if (uploadError) throw new Error(`Could not upload the photo: ${uploadError.message}. Check that storage.sql has been run.`);
   }
 
-  const { data, error } = await supabase.from('reports').insert({
-    ticket_code: ticketCode,
-    title: input.title.trim(),
-    category: input.category,
-    description: input.description.trim(),
-    location_label: input.location.trim(),
-    latitude: input.latitude,
-    longitude: input.longitude,
-    ward_id: ward.id,
-    department: departmentFor(input.category),
-    priority: input.urgent ? 'urgent' : 'normal',
-    status: 'submitted',
-    reporter_id: input.reporterId,
-    due_at: dueAt.toISOString(),
-    photo_path: photoPath,
-  }).select('id, ticket_code, title, category, description, location_label, ward_id, department, priority, status, created_at, due_at, photo_path').single();
+  const { data, error } = await supabase
+    .from('reports')
+    .insert({
+      ticket_code: ticketCode,
+      title: input.title.trim(),
+      category: input.category,
+      description: input.description.trim(),
+      location_label: input.location.trim(),
+      latitude: input.latitude,
+      longitude: input.longitude,
+      ward_id: ward.id,
+      department: departmentFor(input.category),
+      priority: input.urgent ? 'urgent' : 'normal',
+      status: 'submitted',
+      reporter_id: input.reporterId,
+      due_at: dueAt.toISOString(),
+      photo_path: photoPath,
+    })
+    .select('id, ticket_code, title, category, description, location_label, ward_id, department, priority, status, created_at, due_at, photo_path')
+    .single();
 
   if (error) {
     if (photoPath) await supabase.storage.from(PHOTO_BUCKET).remove([photoPath]);
@@ -92,7 +122,7 @@ export async function createReport(input: NewReport): Promise<Issue> {
 
   let photoUrl: string | undefined;
   if (data.photo_path) {
-    const {data: signed, error: signedError} = await supabase.storage.from(PHOTO_BUCKET).createSignedUrl(data.photo_path, 3600);
+    const { data: signed, error: signedError } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrl(data.photo_path, 3600);
     if (!signedError) photoUrl = signed.signedUrl;
   }
 
@@ -102,7 +132,7 @@ export async function createReport(input: NewReport): Promise<Issue> {
     category: data.category as Category,
     description: data.description,
     location: data.location_label,
-    ward: `Ward ${ward.ward_code} · ${ward.name}`,
+    ward: formatWard(ward.ward_code, ward.name),
     department: data.department,
     status: 'Submitted',
     priority: data.priority === 'urgent' ? 'Urgent' : 'Normal',
@@ -123,6 +153,7 @@ const statusLabel: Record<string, Issue['status']> = {
   rejected: 'Rejected',
   duplicate: 'Duplicate',
 };
+
 const statusValue: Record<Issue['status'], string> = {
   Submitted: 'submitted',
   'Under review': 'under_review',
@@ -133,27 +164,30 @@ const statusValue: Record<Issue['status'], string> = {
   Duplicate: 'duplicate',
 };
 
-export type CiviFixRole = 'citizen' | 'supervisor' | 'senior_officer';
+export type CiviFixRole = 'citizen' | 'supervisor' | 'senior_officer' | 'ward_supervisor';
 
 export async function getUserRole(userId: string): Promise<CiviFixRole> {
-  const {data,error} = await getSupabaseClient().from('profiles').select('role').eq('id',userId).single();
+  const { data, error } = await getSupabaseClient().from('profiles').select('role').eq('id', userId).single();
   if (error) throw new Error(`Could not load your account role: ${error.message}`);
   return data.role as CiviFixRole;
 }
 
 export async function updateReportStatus(issue: Issue, nextStatus: Issue['status'], note: string, actorId: string): Promise<Issue> {
   const supabase = getSupabaseClient();
-  const {data: report,error: lookupError} = await supabase.from('reports').select('id,status').eq('ticket_code',issue.id).single();
+  const { data: report, error: lookupError } = await supabase.from('reports').select('id,status').eq('ticket_code', issue.id).single();
   if (lookupError) throw new Error(`Could not find report ${issue.id}: ${lookupError.message}`);
 
-  const {error: updateError} = await supabase.from('reports').update({
-    status: statusValue[nextStatus],
-    updated_at: new Date().toISOString(),
-    resolved_at: nextStatus === 'Resolved' ? new Date().toISOString() : null,
-  }).eq('id',report.id);
+  const { error: updateError } = await supabase
+    .from('reports')
+    .update({
+      status: statusValue[nextStatus],
+      updated_at: new Date().toISOString(),
+      resolved_at: nextStatus === 'Resolved' ? new Date().toISOString() : null,
+    })
+    .eq('id', report.id);
   if (updateError) throw new Error(`Could not update report status: ${updateError.message}`);
 
-  const {error: historyError} = await supabase.from('report_updates').insert({
+  const { error: historyError } = await supabase.from('report_updates').insert({
     report_id: report.id,
     actor_id: actorId,
     old_status: report.status,
@@ -166,17 +200,17 @@ export async function updateReportStatus(issue: Issue, nextStatus: Issue['status
   return {
     ...issue,
     status: nextStatus,
-    updates: [...issue.updates,{at:new Date().toISOString(),text:note.trim() || `Status updated to ${nextStatus}.`}],
+    updates: [...issue.updates, { at: new Date().toISOString(), text: note.trim() || `Status updated to ${nextStatus}.` }],
   };
 }
 
 export async function requestReportRecheck(issue: Issue, actorId: string): Promise<Issue> {
   const supabase = getSupabaseClient();
-  const {data: report,error: lookupError} = await supabase.from('reports').select('id,status').eq('ticket_code',issue.id).single();
+  const { data: report, error: lookupError } = await supabase.from('reports').select('id,status').eq('ticket_code', issue.id).single();
   if (lookupError) throw new Error(`Could not find report ${issue.id}: ${lookupError.message}`);
   if (report.status !== 'resolved') throw new Error('Only a resolved report can be sent back for review.');
   const note = 'Resident says the issue remains unresolved and requests a recheck.';
-  const {error} = await supabase.from('report_updates').insert({
+  const { error } = await supabase.from('report_updates').insert({
     report_id: report.id,
     actor_id: actorId,
     old_status: 'resolved',
@@ -186,36 +220,42 @@ export async function requestReportRecheck(issue: Issue, actorId: string): Promi
     is_reopen_request: true,
   });
   if (error) throw new Error(`Could not request a recheck: ${error.message}`);
-  return {...issue,updates:[...issue.updates,{at:new Date().toISOString(),text:note}]};
+  return { ...issue, updates: [...issue.updates, { at: new Date().toISOString(), text: note }] };
 }
 
 export async function listReports(): Promise<Issue[]> {
   const supabase = getSupabaseClient();
-  const [{data: reports, error}, {data: wards, error: wardError}] = await Promise.all([
-    supabase.from('reports').select('id,ticket_code,title,category,description,location_label,ward_id,department,priority,status,created_at,due_at,photo_path').order('created_at', {ascending:false}),
+  const [{ data: reports, error }, { data: wards, error: wardError }] = await Promise.all([
+    supabase
+      .from('reports')
+      .select('id,ticket_code,title,category,description,location_label,ward_id,department,priority,status,created_at,due_at,photo_path')
+      .order('created_at', { ascending: false }),
     supabase.from('wards').select('id,ward_code,name'),
   ]);
   if (error) throw new Error(`Could not load reports: ${error.message}`);
   if (wardError) throw new Error(`Could not load wards: ${wardError.message}`);
 
-  const wardNames = new Map((wards ?? []).map(w => [w.id, `Ward ${w.ward_code} · ${w.name}`]));
+  const wardNames = new Map((wards ?? []).map(w => [w.id, formatWard(w.ward_code, w.name)]));
   const reportIds = (reports ?? []).map(row => row.id);
-  const {data: history,error: historyError} = reportIds.length
-    ? await supabase.from('report_updates').select('report_id,note,created_at').in('report_id',reportIds).order('created_at',{ascending:true})
-    : {data:[],error:null};
+  const { data: history, error: historyError } = reportIds.length
+    ? await supabase.from('report_updates').select('report_id,note,created_at').in('report_id', reportIds).order('created_at', { ascending: true })
+    : { data: [], error: null };
   if (historyError) throw new Error(`Could not load report history: ${historyError.message}`);
-  const historyByReport = new Map<string,{at:string;text:string}[]>();
+
+  const historyByReport = new Map<string, { at: string; text: string }[]>();
   for (const event of history ?? []) {
     const events = historyByReport.get(event.report_id) ?? [];
-    events.push({at:event.created_at,text:event.note});
-    historyByReport.set(event.report_id,events);
+    events.push({ at: event.created_at, text: event.note });
+    historyByReport.set(event.report_id, events);
   }
+
   const photoPaths = (reports ?? []).map(row => row.photo_path).filter((path): path is string => Boolean(path));
-  const signedPhotoUrls = new Map<string,string>();
+  const signedPhotoUrls = new Map<string, string>();
   if (photoPaths.length) {
-    const {data: signedPhotos} = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(photoPaths, 3600);
+    const { data: signedPhotos } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(photoPaths, 3600);
     for (const photo of signedPhotos ?? []) if (photo.path && photo.signedUrl) signedPhotoUrls.set(photo.path, photo.signedUrl);
   }
+
   return (reports ?? []).map(row => ({
     id: row.ticket_code,
     title: row.title,
@@ -230,6 +270,6 @@ export async function listReports(): Promise<Issue[]> {
     dueAt: row.due_at ?? row.created_at,
     reporter: 'You',
     photo: row.photo_path ? signedPhotoUrls.get(row.photo_path) : undefined,
-    updates: historyByReport.get(row.id)?.length ? historyByReport.get(row.id)! : [{at:row.created_at,text:'Report submitted; waiting for ward review'}],
+    updates: historyByReport.get(row.id)?.length ? historyByReport.get(row.id)! : [{ at: row.created_at, text: 'Report submitted; waiting for ward review' }],
   }));
 }

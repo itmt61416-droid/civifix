@@ -51,7 +51,7 @@ export default function AuthScreen() {
     <section className="auth-visual">
       <a className="brand auth-brand" href="#"><span className="brand-mark">c</span><span><b>civifix</b><small>COMMUNITY PORTAL</small></span></a>
       <div className="auth-message"><span className="auth-kicker"><i/> YOUR COMMUNITY, MOVING FORWARD</span><h1>Small actions.<br/><em>Better neighborhoods.</em></h1><p>Report local issues, follow their progress, and help make your ward a better place to live.</p><div className="auth-stats"><div><b>01</b><span>Report what<br/>needs attention</span></div><i/><div><b>02</b><span>Follow every<br/>status update</span></div><i/><div><b>03</b><span>See progress<br/>in your ward</span></div></div></div>
-      <div className="auth-footer"><ShieldCheck size={15}/> A community reporting prototype for Ward 14 · Green Park</div>
+      <div className="auth-footer"><ShieldCheck size={15}/> A community reporting prototype for Ward 151 · Koramangala</div>
     </section>
     <section className="auth-form-side"><div className="auth-card"><div className="auth-overline">CIVIFIX ACCOUNT</div><h2>{mode==='signin'?'Welcome back':'Join your community'}</h2><p className="auth-subtitle">{mode==='signin'?'Sign in to continue to the community portal.':'Create an account to report and follow local issues.'}</p>
       <div className="auth-tabs"><button className={mode==='signin'?'selected':''} onClick={()=>{setMode('signin');setError('');setMessage('')}} type="button">Sign in</button><button className={mode==='signup'?'selected':''} onClick={()=>{setMode('signup');setError('');setMessage('')}} type="button">Create account</button></div>
