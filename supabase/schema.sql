@@ -1,6 +1,11 @@
--- CiviFix starter schema for Supabase
+-- CiviFix starter schema for Supabase (Reset + Clean Setup)
 -- Run this in Supabase Dashboard > SQL Editor for the civifix-dev project.
--- This creates the data model and role-aware row policies. It does not configure photo storage.
+
+-- Remove old tables with mismatched column types (e.g., text vs uuid for ward_id)
+drop table if exists public.report_updates cascade;
+drop table if exists public.reports cascade;
+drop table if exists public.profiles cascade;
+drop table if exists public.wards cascade;
 
 create extension if not exists pgcrypto;
 

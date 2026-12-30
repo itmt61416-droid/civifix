@@ -1,50 +1,99 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Category } from '../types';
 
-export async function analyzeImage(file: File): Promise<{ category: Category | null, isValid: boolean, reason: string }> {
+const VALID_CATEGORIES: Category[] = [
+  'Road & pothole',
+  'Garbage',
+  'Drainage',
+  'Streetlight',
+  'Water leakage',
+  'Other',
+];
+
+export interface ImageAnalysisResult {
+  category: Category | null;
+  isValid: boolean;
+  confident: boolean;
+  reason: string;
+}
+
+export async function analyzeImage(file: File): Promise<ImageAnalysisResult> {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) throw new Error("Gemini API key is missing in .env.local");
+  if (!apiKey) {
+    return {
+      category: null,
+      isValid: true,
+      confident: false,
+      reason: 'Automatic category check is unavailable. Please choose a category below.',
+    };
+  }
 
   const ai = new GoogleGenAI({ apiKey });
 
-  // Convert the image file to base64 so the AI can read it
   const base64Data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onload = () => resolve((reader.result as string).split(',')[1]);
-    reader.onerror = error => reject(error);
+    reader.onerror = (error) => reject(error);
   });
 
   const prompt = `
-    Analyze this image for a civic issue reporting app.
-    Is this a valid image of a civic issue (like a pothole, garbage, broken streetlight, leak, or drainage problem)? 
-    If it's a selfie, a random meme, a pet, or completely unrelated to civic issues, mark isValid as false.
-    
-    If valid, categorize it into EXACTLY ONE of these categories: 'Road & pothole', 'Garbage', 'Drainage', 'Streetlight', 'Water leakage', 'Other'.
-    
-    Respond ONLY with a raw JSON object in this format (no markdown tags, no backticks):
+    Analyze this photo for a civic issue reporting platform.
+    1. Determine if this is a real public/civic issue (pothole, road damage, garbage, clogged drainage, broken streetlight, water leak, or similar outdoor municipal issue).
+       If it is clearly a selfie, meme, screenshot, pet, or unrelated indoor photo, set "isValid" to false.
+    2. If valid, choose EXACTLY ONE category from:
+       'Road & pothole', 'Garbage', 'Drainage', 'Streetlight', 'Water leakage', 'Other'.
+       If the photo is blurry or you are unsure which category fits best, set "confident" to false and "category" to null.
+    3. Respond ONLY with a raw JSON object (no markdown, no backticks):
     {
       "isValid": true,
-      "category": "Garbage",
-      "reason": "Short explanation of what you see"
+      "confident": true,
+      "category": "Road & pothole",
+      "reason": "Short one-sentence description of what is visible"
     }
   `;
 
-  const result = await ai.models.generateContent({
-    model: 'gemini-3.5-flash',
-    contents: [
-      prompt,
-      { inlineData: { data: base64Data, mimeType: file.type } }
-    ]
-  });
-
-  const text = result.text;
-  if (!text) throw new Error("Empty AI response");
-  
   try {
+    const result = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [
+        prompt,
+        { inlineData: { data: base64Data, mimeType: file.type } },
+      ],
+    });
+
+    const text = result.text;
+    if (!text) {
+      return {
+        category: null,
+        isValid: true,
+        confident: false,
+        reason: 'Could not read the image clearly. Please choose the category manually.',
+      };
+    }
+
     const cleanText = text.replace(/```json/g, '').replace(/```/g, '').trim();
-    return JSON.parse(cleanText);
-  } catch (e) {
-    throw new Error("Failed to parse AI response.");
+    const parsed = JSON.parse(cleanText) as Partial<ImageAnalysisResult>;
+
+    const matchedCategory = VALID_CATEGORIES.includes(parsed.category as Category)
+      ? (parsed.category as Category)
+      : null;
+
+    return {
+      isValid: parsed.isValid !== false,
+      confident: Boolean(parsed.confident && matchedCategory),
+      category: matchedCategory,
+      reason:
+        typeof parsed.reason === 'string' && parsed.reason.trim()
+          ? parsed.reason.trim()
+          : 'Please review and confirm the issue category.',
+    };
+  } catch {
+    return {
+      category: null,
+      isValid: true,
+      confident: false,
+      reason: 'Automatic suggestion could not run. Please select the category manually.',
+    };
   }
 }

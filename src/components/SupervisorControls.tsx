@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Check, Loader2 } from 'lucide-react';
 import { updateReportStatus } from '../lib/reports';
 import type { Issue, Status } from '../types';
 
@@ -8,69 +9,127 @@ type Props = {
   onStatusUpdated: (updatedIssue: Issue) => void;
 };
 
-// Added 'Under review' so you can reopen tickets
-const AVAILABLE_STATUSES: Status[] = ['Under review', 'Accepted', 'In progress', 'Resolved', 'Rejected', 'Duplicate'];
+const AVAILABLE_STATUSES: Status[] = [
+  'Under review',
+  'Accepted',
+  'In progress',
+  'Resolved',
+  'Rejected',
+  'Duplicate',
+];
 
-export default function SupervisorControls({ issue, actorId, onStatusUpdated }: Props) {
+export default function SupervisorControls({
+  issue,
+  actorId,
+  onStatusUpdated,
+}: Props) {
   const [selectedStatus, setSelectedStatus] = useState<Status>(issue.status);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    setSelectedStatus(issue.status);
+    setNote('');
+    setError('');
+  }, [issue.id, issue.status]);
+
   async function handleUpdate(e: React.FormEvent) {
     e.preventDefault();
     if (selectedStatus === issue.status) return;
-    
+
     setBusy(true);
     setError('');
-    
+
     try {
-      const updatedIssue = await updateReportStatus(issue, selectedStatus, note, actorId);
+      const updatedIssue = await updateReportStatus(
+        issue,
+        selectedStatus,
+        note,
+        actorId
+      );
       setNote('');
       onStatusUpdated(updatedIssue);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update status');
+      setError(
+        err instanceof Error ? err.message : 'Failed to update report status.'
+      );
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={handleUpdate} className="supervisor-controls">
-      <div style={{ padding: '12px 0', borderTop: '1px solid #eee', marginTop: '16px' }}>
-        <h3 style={{ fontSize: '14px', marginBottom: '12px' }}>Update Status</h3>
-        
-        <label style={{ display: 'block', marginBottom: '12px', fontSize: '13px' }}>
-          New Status
-          <select 
-            value={selectedStatus} 
-            onChange={(e) => setSelectedStatus(e.target.value as Status)}
-            style={{ display: 'block', width: '100%', padding: '8px', marginTop: '4px', borderRadius: '6px', border: '1px solid #ccc' }}
-          >
-            <option value={issue.status} disabled>{issue.status} (Current)</option>
-            {AVAILABLE_STATUSES.map(s => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-        </label>
+    <form
+      onSubmit={handleUpdate}
+      style={{
+        marginTop: '20px',
+        paddingTop: '18px',
+        borderTop: '1px solid var(--border)',
+      }}
+    >
+      <h3 className="timeline-title" style={{ marginTop: 0 }}>
+        Update Report Status
+      </h3>
 
-        <label style={{ display: 'block', marginBottom: '12px', fontSize: '13px' }}>
-          Supervisor Note
-          <textarea 
-            required 
-            value={note} 
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Explain the update..."
-            style={{ display: 'block', width: '100%', padding: '8px', marginTop: '4px', borderRadius: '6px', border: '1px solid #ccc', minHeight: '60px' }}
-          />
-        </label>
+      <label className="field-label">
+        <span>New status</span>
+        <select
+          value={selectedStatus}
+          onChange={(e) => setSelectedStatus(e.target.value as Status)}
+        >
+          <option value={issue.status} disabled>
+            {issue.status} (Current)
+          </option>
+          {AVAILABLE_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
 
-        {error && <div className="error-message" style={{ color: 'red', fontSize: '13px', marginBottom: '12px' }}>{error}</div>}
-        
-        <button type="submit" disabled={busy || selectedStatus === issue.status} className="primary-button" style={{ width: '100%' }}>
-          {busy ? 'Updating...' : 'Save Update'}
-        </button>
-      </div>
+      <label className="field-label">
+        <span>
+          Supervisor note <em>Required</em>
+        </span>
+        <textarea
+          required
+          rows={3}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Add a clear note for the resident (e.g. Repair crew scheduled for tomorrow morning)."
+        />
+      </label>
+
+      {error && (
+        <div
+          className="auth-alert error"
+          role="alert"
+          style={{ marginBottom: '14px' }}
+        >
+          {error}
+        </div>
+      )}
+
+      <button
+        type="submit"
+        disabled={busy || selectedStatus === issue.status}
+        className="primary-button"
+        style={{ width: '100%' }}
+      >
+        {busy ? (
+          <>
+            <Loader2 size={17} className="spin" />
+            <span>Updating…</span>
+          </>
+        ) : (
+          <>
+            <Check size={17} />
+            <span>Update Status</span>
+          </>
+        )}
+      </button>
     </form>
   );
 }

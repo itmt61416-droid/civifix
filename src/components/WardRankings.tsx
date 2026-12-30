@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Award, MapPin } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabase';
-const supabase = getSupabaseClient();
 
 interface WardSummary {
   ward_id: string;
@@ -25,88 +25,175 @@ export default function WardRankings() {
   const [summary, setSummary] = useState<WardSummary[]>([]);
   const [monthly, setMonthly] = useState<MonthlyRank[]>([]);
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchRankings = async () => {
-      const { data: sumData } = await supabase.from('ward_case_summary').select('*');
-      const { data: monData } = await supabase.from('monthly_ward_ranking').select('*');
-      if (sumData) setSummary(sumData);
-      if (monData) setMonthly(monData);
+    let cancelled = false;
+    const supabase = getSupabaseClient();
+
+    Promise.all([
+      supabase.from('ward_case_summary').select('*'),
+      supabase.from('monthly_ward_ranking').select('*'),
+    ])
+      .then(([sumRes, monRes]) => {
+        if (cancelled) return;
+        if (sumRes.data) setSummary(sumRes.data as WardSummary[]);
+        if (monRes.data) setMonthly(monRes.data as MonthlyRank[]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
     };
-    fetchRankings();
   }, []);
 
   const months = Array.from(new Set(monthly.map((m) => m.report_month)));
   const filteredMonthly =
-    selectedMonth === 'ALL' ? monthly : monthly.filter((m) => m.report_month === selectedMonth);
+    selectedMonth === 'ALL'
+      ? monthly
+      : monthly.filter((m) => m.report_month === selectedMonth);
 
   return (
-    <div className="space-y-8 mt-6">
-      {/* Table 1: Overall Ward Cleared vs Remaining */}
-      <div className="bg-white rounded-xl border p-5 shadow-sm">
-        <h2 className="text-lg font-semibold mb-3">Ward-Wise Cases: Cleared vs. Remaining</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs">
+    <div className="rankings-stack">
+      <div className="rankings-card">
+        <div className="rankings-header">
+          <div>
+            <h2>Ward-Wise Cases: Cleared vs. Remaining</h2>
+          </div>
+          <span className="count-pill">{summary.length} Wards</span>
+        </div>
+
+        <div className="table-scroll">
+          <table>
+            <thead>
               <tr>
-                <th className="px-4 py-3">Ward</th>
-                <th className="px-4 py-3">Total Cases</th>
-                <th className="px-4 py-3 text-green-700">Cleared</th>
-                <th className="px-4 py-3 text-amber-700">Remaining</th>
+                <th>Ward</th>
+                <th>Total Cases</th>
+                <th>Cleared</th>
+                <th>Remaining</th>
+                <th>Resolution Rate</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
-              {summary.map((w) => (
-                <tr key={w.ward_id}>
-                  <td className="px-4 py-3 font-medium">{w.ward_code} — {w.ward_name}</td>
-                  <td className="px-4 py-3">{w.total_cases}</td>
-                  <td className="px-4 py-3 font-semibold text-green-700">{w.cases_cleared}</td>
-                  <td className="px-4 py-3 font-semibold text-amber-700">{w.cases_remaining}</td>
-                </tr>
-              ))}
+            <tbody>
+              {summary.map((w) => {
+                const rate = w.total_cases
+                  ? Math.round((w.cases_cleared / w.total_cases) * 100)
+                  : 0;
+                return (
+                  <tr key={w.ward_id} style={{ cursor: 'default' }}>
+                    <td>
+                      <span className="location-cell">
+                        <MapPin size={15} />
+                        <strong style={{ color: 'var(--text)' }}>
+                          {w.ward_code} · {w.ward_name}
+                        </strong>
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{w.total_cases}</strong>
+                    </td>
+                    <td className="num-cleared">{w.cases_cleared}</td>
+                    <td className="num-remaining">{w.cases_remaining}</td>
+                    <td>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          minWidth: '140px',
+                        }}
+                      >
+                        <div className="bar-track">
+                          <i style={{ width: `${rate}%` }} />
+                        </div>
+                        <strong style={{ minWidth: '38px', color: 'var(--text)' }}>
+                          {rate}%
+                        </strong>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+
+          {!loading && summary.length === 0 && (
+            <div className="empty-state">
+              <MapPin size={24} />
+              <b>No ward statistics yet</b>
+              <span>Ward metrics will appear here as reports are logged.</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Table 2: Monthly Ward Ranking */}
-      <div className="bg-white rounded-xl border p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-lg font-semibold">Monthly Ward Ranking</h2>
+      <div className="rankings-card">
+        <div className="rankings-header">
+          <h2>Monthly Ward Ranking</h2>
           <select
+            aria-label="Filter by month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="border rounded-lg px-3 py-1.5 text-sm"
+            className="select-control"
           >
             <option value="ALL">All Months</option>
             {months.map((m) => (
-              <option key={m} value={m}>{m}</option>
+              <option key={m} value={m}>
+                {m}
+              </option>
             ))}
           </select>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs">
+
+        <div className="table-scroll">
+          <table>
+            <thead>
               <tr>
-                <th className="px-4 py-3">Rank</th>
-                <th className="px-4 py-3">Month</th>
-                <th className="px-4 py-3">Ward</th>
-                <th className="px-4 py-3 text-green-700">Solved</th>
-                <th className="px-4 py-3 text-amber-700">Remaining</th>
+                <th>Rank</th>
+                <th>Month</th>
+                <th>Ward</th>
+                <th>Solved</th>
+                <th>Remaining</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody>
               {filteredMonthly.map((row, i) => (
-                <tr key={`${row.report_month}-${row.ward_code}-${i}`}>
-                  <td className="px-4 py-3 font-bold">#{row.ward_rank}</td>
-                  <td className="px-4 py-3">{row.report_month}</td>
-                  <td className="px-4 py-3 font-medium">{row.ward_code} — {row.ward_name}</td>
-                  <td className="px-4 py-3 font-semibold text-green-700">{row.cases_solved}</td>
-                  <td className="px-4 py-3 font-semibold text-amber-700">{row.cases_remaining}</td>
+                <tr
+                  key={`${row.report_month}-${row.ward_code}-${i}`}
+                  style={{ cursor: 'default' }}
+                >
+                  <td>
+                    <span
+                      className={`rank-pill ${row.ward_rank === 1 ? 'rank-1' : ''}`}
+                    >
+                      #{row.ward_rank}
+                    </span>
+                  </td>
+                  <td>{row.report_month}</td>
+                  <td>
+                    <strong style={{ color: 'var(--text)' }}>
+                      {row.ward_code} · {row.ward_name}
+                    </strong>
+                  </td>
+                  <td className="num-cleared">{row.cases_solved}</td>
+                  <td className="num-remaining">{row.cases_remaining}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+
+          {!loading && filteredMonthly.length === 0 && (
+            <div className="empty-state">
+              <Award size={24} />
+              <b>No monthly rankings yet</b>
+              <span>
+                Monthly rankings update automatically once reports are submitted
+                and resolved.
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>
